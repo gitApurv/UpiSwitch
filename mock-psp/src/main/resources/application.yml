@@ -1,0 +1,8 @@
+spring:
+  application:
+    name: mock-psp
+
+mock:
+  psp:
+    handle: default
+    vpas: []

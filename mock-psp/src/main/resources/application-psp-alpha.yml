@@ -1,0 +1,26 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: mock-psp-alpha
+
+mock:
+  psp:
+    handle: alpha
+    vpas:
+      - vpa: alice@alpha
+        status: ACTIVE
+        account-number: "1000000001"
+        ifsc: "HDFC0001234"
+        holder-name: "Alice Sharma"
+      - vpa: alice-low@alpha
+        status: ACTIVE
+        account-number: "1000000002"
+        ifsc: "HDFC0001234"
+        holder-name: "Alice Low Balance"
+      - vpa: alice-alias@alpha
+        status: ACTIVE
+        account-number: "1000000001"
+        ifsc: "HDFC0001234"
+        holder-name: "Alice Sharma"

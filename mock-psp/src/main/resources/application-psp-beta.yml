@@ -1,0 +1,43 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: mock-psp-beta
+
+mock:
+  psp:
+    handle: beta
+    vpas:
+      - vpa: bob@beta
+        status: ACTIVE
+        account-number: "2000000001"
+        ifsc: "ICIC0005678"
+        holder-name: "Bob Verma"
+      - vpa: charlie@beta
+        status: ACTIVE
+        account-number: "2000000002"
+        ifsc: "ICIC0005678"
+        holder-name: "Charlie Patel"
+      - vpa: frozen@beta
+        status: ACTIVE
+        account-number: "2000000999"
+        ifsc: "ICIC0005678"
+        holder-name: "Frozen Account"
+      - vpa: inactive@beta
+        status: INACTIVE
+      - vpa: slow@beta
+        status: ACTIVE
+        account-number: "2000000888"
+        ifsc: "ICIC0005678"
+        holder-name: "Slow Credit Account"
+      - vpa: unregistered@beta
+        status: ACTIVE
+        account-number: "3000000001"
+        ifsc: "SBIN0001111"
+        holder-name: "Unregistered Bank"
+      - vpa: revfail@beta
+        status: ACTIVE
+        account-number: "2000000999"
+        ifsc: "ICIC0005678"
+        holder-name: "Reversal Fail Target"
