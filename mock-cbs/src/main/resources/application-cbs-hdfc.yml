@@ -1,0 +1,29 @@
+server:
+  port: 9081
+
+spring:
+  application:
+    name: mock-cbs-hdfc
+
+mock:
+  cbs:
+    bank-code: HDFC
+    accounts:
+      - account-number: "1000000001"
+        ifsc: "HDFC0001234"
+        holder-name: "Alice Sharma"
+        balance-paise: 1000000
+      - account-number: "1000000002"
+        ifsc: "HDFC0001234"
+        holder-name: "Alice Low Balance"
+        balance-paise: 500
+      - account-number: "1000000888"
+        ifsc: "HDFC0001234"
+        holder-name: "Slow Debit Account"
+        balance-paise: 1000000
+        debit-delay-ms: 6500
+      - account-number: "1000000998"
+        ifsc: "HDFC0001234"
+        holder-name: "Reversal Fail Account"
+        balance-paise: 1000000
+        fail-reversal: true

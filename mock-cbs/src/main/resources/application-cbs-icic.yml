@@ -1,0 +1,29 @@
+server:
+  port: 9082
+
+spring:
+  application:
+    name: mock-cbs-icic
+
+mock:
+  cbs:
+    bank-code: ICIC
+    accounts:
+      - account-number: "2000000001"
+        ifsc: "ICIC0005678"
+        holder-name: "Bob Verma"
+        balance-paise: 500000
+      - account-number: "2000000002"
+        ifsc: "ICIC0005678"
+        holder-name: "Charlie Patel"
+        balance-paise: 0
+      - account-number: "2000000999"
+        ifsc: "ICIC0005678"
+        holder-name: "Frozen Account"
+        balance-paise: 0
+        frozen: true
+      - account-number: "2000000888"
+        ifsc: "ICIC0005678"
+        holder-name: "Slow Credit Account"
+        balance-paise: 0
+        credit-delay-ms: 6500

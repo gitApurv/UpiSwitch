@@ -1,0 +1,8 @@
+spring:
+  application:
+    name: mock-cbs
+
+mock:
+  cbs:
+    bank-code: DEFAULT
+    accounts: []
