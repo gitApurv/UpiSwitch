@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UPI Switch Inspector</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231d4ed8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 16V4m0 0L3 8m4-4l4 4'/%3E%3Cpath d='M17 8v12m0 0l4-4m-4 4l-4-4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="/" id="brandLink" aria-label="UPI Switch Inspector home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 16V4m0 0L3 8m4-4l4 4"/>
+              <path d="M17 8v12m0 0l4-4m-4 4l-4-4"/>
+            </svg>
+          </span>
+          <span class="brand-text">
+            <strong>UPI Switch</strong>
+            <span>Transaction Inspector</span>
+          </span>
+        </a>
+
+        <form class="search-form" id="searchForm" role="search" autocomplete="off">
+          <label class="sr-only" for="txnSearchInput">Search by transaction ID</label>
+          <span class="search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+          </span>
+          <input
+            type="text"
+            id="txnSearchInput"
+            name="q"
+            placeholder="Search or paste txnId…"
+            spellcheck="false"
+            aria-label="Search or inspect by txnId"
+          >
+          <button type="button" class="icon-clear" id="clearSearchBtn" hidden aria-label="Clear search">×</button>
+          <button type="submit" class="btn btn-primary" id="inspectBtn">Inspect</button>
+        </form>
+
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-toggle" id="autoRefreshBtn" aria-pressed="false">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="autoRefreshLabel">Auto: Off</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="refreshBtn" title="Refresh now">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/>
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+              <path d="M16 16h5v5"/>
+            </svg>
+            <span>Refresh</span>
+          </button>
+          <a class="btn btn-ghost" href="#partnersSection">
+            Partners
+          </a>
+          <a class="btn btn-ghost" href="/swagger-ui.html" target="_blank" rel="noopener noreferrer">
+            API Docs
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <section class="alert-banner" id="alertBanner" role="alert" hidden></section>
+
+      <section class="kpi-grid" aria-label="Transaction summary counts">
+        <button type="button" class="kpi-card is-active" data-status="">
+          <span class="kpi-label">Total</span>
+          <span class="kpi-value" id="kpiTotal">—</span>
+        </button>
+        <button type="button" class="kpi-card kpi-completed" data-status="COMPLETED">
+          <span class="kpi-label">Completed</span>
+          <span class="kpi-value" id="kpiCompleted">—</span>
+        </button>
+        <button type="button" class="kpi-card kpi-pending" data-status="PENDING">
+          <span class="kpi-label">Pending</span>
+          <span class="kpi-value" id="kpiPending">—</span>
+        </button>
+        <button type="button" class="kpi-card kpi-failed" data-status="FAILED">
+          <span class="kpi-label">Failed</span>
+          <span class="kpi-value" id="kpiFailed">—</span>
+        </button>
+      </section>
+
+      <section class="panel detail-panel" id="detailPanel" hidden aria-live="polite"></section>
+
+      <section class="panel table-panel" aria-label="Recent transactions">
+        <div class="panel-toolbar">
+          <div class="filter-pills" role="tablist" aria-label="Filter by status">
+            <button type="button" class="pill is-active" data-status="" role="tab" aria-selected="true">All</button>
+            <button type="button" class="pill" data-status="COMPLETED" role="tab" aria-selected="false">Completed</button>
+            <button type="button" class="pill" data-status="PENDING" role="tab" aria-selected="false">Pending</button>
+            <button type="button" class="pill" data-status="FAILED" role="tab" aria-selected="false">Failed</button>
+          </div>
+          <div class="toolbar-meta">
+            <span id="resultMeta">Loading…</span>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span id="lastUpdated">—</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="txn-table">
+            <thead>
+              <tr>
+                <th scope="col">TXN ID</th>
+                <th scope="col">RRN</th>
+                <th scope="col">Payer → Payee</th>
+                <th scope="col" class="num">Amount</th>
+                <th scope="col">Status / State</th>
+                <th scope="col">Code</th>
+                <th scope="col">Created</th>
+              </tr>
+            </thead>
+            <tbody id="txnTableBody">
+              <tr>
+                <td colspan="7" class="table-empty">Loading transactions…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel partners-panel" id="partnersSection" aria-label="Partnered PSPs and CBS banks">
+        <div class="panel-toolbar">
+          <div class="partners-title">
+            <h2>Partnered Participants</h2>
+            <span class="toolbar-meta" id="partnersMeta">Loading…</span>
+          </div>
+          <span class="toolbar-meta">Source: switch.routing registry</span>
+        </div>
+        <div class="partners-grid">
+          <div class="subcard">
+            <div class="subcard-title">
+              <span>PSPs (VPA Handles)</span>
+              <span class="badge badge-neutral" id="pspCount">0</span>
+            </div>
+            <div class="partner-list" id="pspList">
+              <div class="muted-note">Loading PSPs…</div>
+            </div>
+          </div>
+          <div class="subcard">
+            <div class="subcard-title">
+              <span>CBS Banks (IFSC Prefix)</span>
+              <span class="badge badge-neutral" id="cbsCount">0</span>
+            </div>
+            <div class="partner-list" id="cbsList">
+              <div class="muted-note">Loading CBS banks…</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
