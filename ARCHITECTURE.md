@@ -178,15 +178,28 @@ sequenceDiagram
         SW-->>RPSP: 200 PaymentResponse (COMPLETED)
     else Credit explicitly fails / 4xx / connect failure
         PCBS-->>SW: 200 FAILED (U31) / 4xx / connect error
-        SW->>DB: Flush CREDIT_FAILED → REVERSAL_PENDING (attempts=1, pre-call lease)
+        SW->>DB: Flush CREDIT_FAILED (short transition lease) → REVERSAL_PENDING (attempts=1, pre-call lease)
         SW->>RCBS: POST /v1/cbs/reversal (originalDebitCbsRefId)
         alt Reversal succeeds
             RCBS-->>SW: 200 SUCCESS (reversalCbsRefId)
             SW->>DB: Flush REVERSED (code=U31)
             SW-->>RPSP: 200 PaymentResponse (FAILED, REVERSED)
-        else Reversal fails or times out
-            SW->>DB: Flush REVERSAL_FAILED / REVERSAL_PENDING (U96, next_reversal_retry_at set)
+        else Reversal explicitly fails / 4xx / connect failure
+            SW->>DB: Flush REVERSAL_FAILED (U96, next_reversal_retry_at set)
             SW-->>RPSP: 202 PaymentResponse (PENDING, U96)
+        else Reversal times out / 5xx / empty or malformed 200
+            SW->>DB: Flush REVERSAL_UNKNOWN (reversalStatusCheckStartedAt, U96, pre-call lease)
+            SW->>RCBS: POST /v1/cbs/status (inline REVERSAL status check)
+            alt Confirmed SUCCESS
+                SW->>DB: Flush REVERSED (code=U31)
+                SW-->>RPSP: 200 PaymentResponse (FAILED, REVERSED)
+            else Confirmed FAILED
+                SW->>DB: Flush REVERSAL_FAILED (U96, next_reversal_retry_at set)
+                SW-->>RPSP: 202 PaymentResponse (PENDING, U96)
+            else PENDING / NOT_FOUND / unresolved
+                SW->>DB: Keep REVERSAL_UNKNOWN (U96, next_reversal_retry_at set)
+                SW-->>RPSP: 202 PaymentResponse (PENDING, U96)
+            end
         end
     else Credit times out / 5xx / empty or malformed 200
         SW->>DB: Flush CREDIT_UNKNOWN (statusCheckStartedAt, attempts=1, lease)
@@ -246,7 +259,7 @@ stateDiagram-v2
     REVERSAL_UNKNOWN --> REVERSAL_UNKNOWN: Status check unresolved or CBS unavailable (U96, retry)
 
     REVERSAL_FAILED --> REVERSAL_PENDING: Retry sweep
-    REVERSAL_FAILED --> REVERSED: Retry succeeds (restores original code)
+    REVERSAL_FAILED --> REVERSAL_PENDING: Retry sweep (flush before reverse)
 
     COMPLETED --> [*]
     ROUTING_FAILED --> [*]
@@ -273,9 +286,9 @@ All outbound PSP and CBS calls pass through `com.upiswitch.core.gateway.Downstre
 
 | Downstream Result | HTTP / Network Condition | Debit Effect | Credit Effect | Reversal Effect | Status Check Effect |
 |---|---|---|---|---|---|
-| `Ok(body)` | HTTP `200` with valid non-null JSON (`cbsRefId` required when `status == SUCCESS`) | `DEBITED` or `DEBIT_FAILED` | `COMPLETED` or `CREDIT_FAILED` → reverse | `REVERSED` or `REVERSAL_FAILED` | `SUCCESS`/`FAILED`/graced `NOT_FOUND` resolve; else keep `*_UNKNOWN` / `REVERSAL_PENDING` (`U90`/`U96`) |
-| `ClientError(4xx)` | HTTP `4xx` (rejected before posting) | `DEBIT_FAILED` (`U30`) | `CREDIT_FAILED` → reverse (`U31`) | `REVERSAL_FAILED` (`U96`, retry) | Keep `*_UNKNOWN` (`U90`, schedule next check) |
-| `ConnectFailure` | `HttpConnectTimeoutException`, `ConnectException`, `UnknownHostException`, `UnresolvedAddressException` (bytes never sent) | `DEBIT_FAILED` (`U92`) | `CREDIT_FAILED` → reverse (`U92`) | `REVERSAL_FAILED` (`U96`, retry) | Keep `*_UNKNOWN` (`U90`, schedule next check) |
+| `Ok(body)` | HTTP `200` with valid non-null JSON (`cbsRefId` required when `status == SUCCESS`) | `DEBITED` or `DEBIT_FAILED` | `COMPLETED` or `CREDIT_FAILED` → reverse | `REVERSED` or `REVERSAL_FAILED` | `SUCCESS`/`FAILED`/graced `NOT_FOUND` resolve; else keep `*_UNKNOWN` (`U90`/`U96`) |
+| `ClientError(4xx)` | HTTP `4xx` (rejected before posting) | `DEBIT_FAILED` (`U30`) | `CREDIT_FAILED` → reverse (`U31`) | `REVERSAL_FAILED` (`U96`, retry) | Keep `*_UNKNOWN` (`U90`/`U96`, schedule next check) |
+| `ConnectFailure` | `HttpConnectTimeoutException`, `ConnectException`, `UnknownHostException`, `UnresolvedAddressException` (bytes never sent) | `DEBIT_FAILED` (`U92`) | `CREDIT_FAILED` → reverse (`U92`) | `REVERSAL_FAILED` (`U96`, retry) | Keep `*_UNKNOWN` (`U90`/`U96`, schedule next check) |
 | `Ambiguous` | HTTP `5xx`, read `HttpTimeoutException` / `SocketTimeoutException`, I/O or unexpected runtime error, empty/null `200`, or malformed `200` (missing `status` or missing `cbsRefId` on `SUCCESS`) | Flush `DEBIT_UNKNOWN` + inline `POST /v1/cbs/status`; if unresolved, stay `DEBIT_UNKNOWN` (`U90`) for bg reconciliation | Flush `CREDIT_UNKNOWN` + inline `POST /v1/cbs/status`; if unresolved, stay `CREDIT_UNKNOWN` (`U90`, **no** reversal) for bg reconciliation | Flush `REVERSAL_UNKNOWN` + inline `POST /v1/cbs/status (REVERSAL)`; if unresolved, stay `REVERSAL_UNKNOWN` (`U96`) and confirm status before retrying | Keep `*_UNKNOWN` (`U90`/`U96`, schedule next check) |
 
 - For `CBS_STATUS_CHECK` hop logs, `SUCCESS` and `PENDING` map to `HopOutcome.SUCCESS`; `FAILED` and `NOT_FOUND` map to `HopOutcome.FAILED`.
@@ -285,14 +298,14 @@ All outbound PSP and CBS calls pass through `com.upiswitch.core.gateway.Downstre
 
 ## 7. Reliability, Concurrency & Idempotency Invariants
 
-- **Flush-before-hop:** `PaymentTransactionService.saveState` commits each state transition in its own `REQUIRES_NEW` transaction *before* calling the next remote system, so mid-flight crashes leave inspectable `*_PENDING` rows. Before flushing, `truncateDownstreamFields` truncates variable-length downstream strings to column limits.
+- **Flush-before-hop:** `PaymentTransactionService.saveState` commits each state transition in its own `REQUIRES_NEW` transaction *before* calling the next remote system, so mid-flight crashes leave inspectable `*_PENDING` rows (and `DEBITED` / `CREDIT_FAILED` carry a short transition lease `preCallLeaseBufferMs` for watchdog recovery). Before flushing, `truncateDownstreamFields` truncates variable-length downstream strings to column limits.
 - **Duplicate INSERT race handling:** Initial `INITIATED` insertion runs in `REQUIRES_NEW` via `repository.saveAndFlush(txn)`. On concurrent duplicate `txnId` inserts, `PaymentOrchestrator.processPay` catches `DataIntegrityViolationException`, re-reads the winning committed row, and replays or throws `IdempotencyConflictException` (`U19`).
 - **Normalized idempotency matching:** `matchesCoreFields` compares trimmed `payer.accountNumber` (exact case), trimmed/uppercased `payer.ifsc`, trimmed/lowercased `payeeVpa`, exact `amountPaise`, and trimmed/uppercased `currency`. Replays preserve canonical HTTP status and set `X-Idempotent-Replay: true` (including in-flight duplicates, which return `202`).
 - **Optimistic locking:** `@Version Long version` (`@Setter(AccessLevel.NONE)`) on `payment_transactions` prevents silent concurrent overwrites.
 - **Exact integer money:** `amountPaise` (`BIGINT` / `long`, min `1`), `"INR"` only — no floating-point math anywhere.
-- **Pre-call leases on retries & status checks:** Before calling a remote CBS in `executeAutoReversal`, `ReversalRetryService`, inline status checks (`PaymentOrchestrator`), or `StatusCheckReconciliationService`, the next-attempt timestamp is pushed forward by `backoffDelayMs(attempt) + connectTimeoutMs + readTimeoutMs` (or cleared when `attempt >= maxAttempts`) so concurrent sweeps do not double-call a slow in-flight CBS.
-- **Reversal retry safety boundary:** `ReversalRetryScheduler` / `ReversalRetryService` retry **only** `REVERSAL_PENDING`, `REVERSAL_UNKNOWN`, and `REVERSAL_FAILED`. For `REVERSAL_UNKNOWN` or `REVERSAL_PENDING` with `reversal_attempts > 0` (ambiguous previous attempt or post-attempt crash), `ReversalRetryService` promotes/keeps `REVERSAL_UNKNOWN` (recording `reversal_status_check_started_at` on entry) and runs `POST /v1/cbs/status (REVERSAL)` **first** — marking `REVERSED` directly on `SUCCESS` without re-POSTing `reverse`, keeping `REVERSAL_UNKNOWN (U96)` on `PENDING`/unresolved or if the payer CBS is temporarily unavailable (never downgrading to `REVERSAL_FAILED`), and only re-POSTing `reverse` (via `REVERSAL_PENDING`) on confirmed `FAILED` or graced `NOT_FOUND` (measured from `reversal_status_check_started_at`). For `REVERSAL_FAILED` or fresh handoffs (`reversal_attempts = 0`), it calls `POST /v1/cbs/reversal` directly. Defaults under `switch.reversal-retry.*`: `enabled: true`, `interval-ms: 30000`, `initial-delay-ms: 30000`, `max-attempts: 5`, exponential backoff `initialDelayMs * 2^(attempts-1)` capped at `2^5`. On retry/status success, `response_code` restores the original code extracted from `reversal_reason` (e.g., `U31` or `U90`). Past `max-attempts`, it logs `ERROR` for ops visibility and continues capped-backoff retries indefinitely. Ambiguous `DEBIT_*` / `CREDIT_*` rows are **never** touched by `ReversalRetryScheduler`.
-- **Status-check / reconciliation (`ReqChkTxn`):** On any `DownstreamResult.Ambiguous` debit or credit, `PaymentOrchestrator` immediately runs an inline `POST /v1/cbs/status` (`statusCheckAttempts = 1`, with pre-call lease). Unresolved rows are polled by `StatusCheckReconciliationScheduler` / `StatusCheckReconciliationService` (defaults under `switch.status-check.*`: `enabled: true`, `interval-ms: 30000`, `initial-delay-ms: 30000`, `max-attempts: 5`, `not-found-grace-ms: 30000`, `not-found-min-attempts: 2`, same capped exponential backoff). `NOT_FOUND` only resolves once both `statusCheckAttempts >= notFoundMinAttempts` and age since `createdAt >= notFoundGraceMs`. In the background:
+- **Pre-call leases on retries & status checks:** Before calling a remote CBS in `executeAutoReversal`, `ReversalRetryService`, inline status checks (`PaymentOrchestrator`), or `StatusCheckReconciliationService`, the next-attempt timestamp is pushed forward by `backoffDelayMs(attempt) + connectTimeoutMs + readTimeoutMs` so concurrent sweeps do not double-call a slow in-flight CBS. Retries/polls never clear `next_*_at` at `maxAttempts`; they log `ERROR` and continue indefinitely at capped exponential backoff.
+- **Reversal retry safety boundary:** `ReversalRetryScheduler` / `ReversalRetryService` retry **only** `REVERSAL_PENDING`, `REVERSAL_UNKNOWN`, and `REVERSAL_FAILED`. For `REVERSAL_UNKNOWN` or `REVERSAL_PENDING` with `reversal_attempts > 0` (ambiguous previous attempt or post-attempt crash), `ReversalRetryService` promotes/keeps `REVERSAL_UNKNOWN` (recording `reversal_status_check_started_at` on entry) and runs `POST /v1/cbs/status (REVERSAL)` **first** — marking `REVERSED` directly on `SUCCESS` without re-POSTing `reverse`, keeping `REVERSAL_UNKNOWN (U96)` on `PENDING`/unresolved or if the payer CBS is temporarily unavailable (never downgrading to `REVERSAL_FAILED`), and only re-POSTing `reverse` (via `REVERSAL_PENDING`) on confirmed `FAILED` or graced `NOT_FOUND` (measured from `reversal_status_check_started_at`; returns `false` if `null`). For `REVERSAL_FAILED` or fresh handoffs (`reversal_attempts = 0`), it flushes `REVERSAL_PENDING` and calls `POST /v1/cbs/reversal` directly. Defaults under `switch.reversal-retry.*`: `enabled: true`, `interval-ms: 30000`, `initial-delay-ms: 30000`, `max-attempts: 5`, exponential backoff `initialDelayMs * 2^(attempts-1)` capped at `2^5`. On retry/status success, `response_code` restores the original code extracted from `reversal_reason` (e.g., `U31` or `U90`). Past `max-attempts`, it logs `ERROR` for ops visibility and continues capped-backoff retries indefinitely. Ambiguous `DEBIT_*` / `CREDIT_*` rows are **never** touched by `ReversalRetryScheduler`.
+- **Status-check / reconciliation (`ReqChkTxn`):** On any `DownstreamResult.Ambiguous` debit or credit, `PaymentOrchestrator` immediately runs an inline `POST /v1/cbs/status` (`statusCheckAttempts = 1`, with pre-call lease). Unresolved rows are polled by `StatusCheckReconciliationScheduler` / `StatusCheckReconciliationService` (defaults under `switch.status-check.*`: `enabled: true`, `interval-ms: 30000`, `initial-delay-ms: 30000`, `max-attempts: 5`, `not-found-grace-ms: 30000`, `not-found-min-attempts: 2`, `pre-call-lease-buffer-ms: 10000`, same capped exponential backoff). `NOT_FOUND` only resolves once both `statusCheckAttempts >= notFoundMinAttempts` and age since `status_check_started_at` (falling back to `createdAt` only if `null`) `>= notFoundGraceMs`. In the background:
   - `CREDIT_UNKNOWN`: `SUCCESS` → `COMPLETED (00)`; `FAILED` / graced `NOT_FOUND` → `CREDIT_FAILED` (with short lease) → `REVERSAL_PENDING` → `ReversalRetryService.retryTransaction(txn)`. Expired `CREDIT_PENDING` rows (past `connectTimeoutMs + readTimeoutMs + preCallLeaseBufferMs`) are promoted to `CREDIT_UNKNOWN` first, and expired `CREDIT_FAILED` rows (past `preCallLeaseBufferMs`) are automatically handed off to reversal preserving their original code.
   - `DEBIT_UNKNOWN`: `SUCCESS` → flush `DEBITED` (with short lease) → `REVERSAL_PENDING` → `ReversalRetryService.retryTransaction(txn)` (`REVERSED / U90`); `FAILED` / graced `NOT_FOUND` → `DEBIT_FAILED`. Expired `DEBIT_PENDING` rows (past `connectTimeoutMs + readTimeoutMs + preCallLeaseBufferMs`, default buffer `10000ms`) are promoted to `DEBIT_UNKNOWN` first so live in-flight debits are never raced, and expired `DEBITED` rows (past `preCallLeaseBufferMs` before `CREDIT_PENDING`/`REVERSAL_PENDING` is flushed) are automatically handed off to reversal (`U90`).
   - Both `DEBIT_UNKNOWN` and `CREDIT_UNKNOWN` keep polling indefinitely at capped exponential backoff (logging `ERROR` once `status_check_attempts >= max_attempts` for ops visibility). `NOT_FOUND` grace is always measured from `status_check_started_at` (set on entry into `*_UNKNOWN`).

@@ -129,4 +129,4 @@ powershell -ExecutionPolicy Bypass -File scripts/smoke-test.ps1 -UseRunning
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — system topology, package graph, state machine, failure classification, status-check reconciliation, and invariants
-- [scripts/smoke-test.ps1](scripts/smoke-test.ps1) — automated end-to-end smoke test covering happy paths, declines, reversals, and timeout scenarios
+- [scripts/smoke-test.ps1](scripts/smoke-test.ps1) — automated end-to-end smoke test covering happy path, idempotent replay, insufficient funds (`U51`), credit decline + auto-reversal (`U31`), payee VPA not found (`U28`), and status lookup
