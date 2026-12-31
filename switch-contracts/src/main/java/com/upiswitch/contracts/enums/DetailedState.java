@@ -1,0 +1,20 @@
+package com.upiswitch.contracts.enums;
+
+public enum DetailedState {
+    INITIATED,
+    ROUTING_FAILED,
+    VPA_FAILED,
+    REJECTED,
+    DEBIT_PENDING,
+    DEBIT_UNKNOWN,
+    DEBITED,
+    DEBIT_FAILED,
+    CREDIT_PENDING,
+    CREDIT_UNKNOWN,
+    COMPLETED,
+    CREDIT_FAILED,
+    REVERSAL_PENDING,
+    REVERSAL_UNKNOWN,
+    REVERSED,
+    REVERSAL_FAILED
+}
