@@ -1,0 +1,52 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: switch-core
+  datasource:
+    url: jdbc:h2:file:./data/switchdb;AUTO_SERVER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+switch:
+  routing:
+    psps:
+      alpha:
+        base-url: http://localhost:8081
+        status: ACTIVE
+        connect-timeout-ms: 2000
+        read-timeout-ms: 3000
+      beta:
+        base-url: http://localhost:8082
+        status: ACTIVE
+        connect-timeout-ms: 2000
+        read-timeout-ms: 3000
+    banks:
+      HDFC:
+        base-url: http://localhost:9081
+        status: ACTIVE
+        connect-timeout-ms: 2000
+        read-timeout-ms: 5000
+      ICIC:
+        base-url: http://localhost:9082
+        status: ACTIVE
+        connect-timeout-ms: 2000
+        read-timeout-ms: 5000
+  reversal-retry:
+    enabled: true
+    interval-ms: 30000
+    initial-delay-ms: 30000
+    max-attempts: 5
+  status-check:
+    enabled: true
+    interval-ms: 30000
+    initial-delay-ms: 30000
+    max-attempts: 5
+    not-found-grace-ms: 30000
+    not-found-min-attempts: 2
